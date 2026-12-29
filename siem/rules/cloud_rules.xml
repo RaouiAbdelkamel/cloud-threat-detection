@@ -1,0 +1,192 @@
+<!--
+  CloudLab detection rules: AWS CloudTrail (via Wazuh aws-s3 wodle), sshd and Falco.
+  IDs 100100-100199. Events forwarded to SOAR belong to the group "cloud_lab".
+-->
+<group name="cloudlab,">
+
+  <!-- ===== Base / helper rules ===== -->
+  <rule id="100100" level="3">
+    <if_sid>80202,80203,80200</if_sid>
+    <field name="integration">aws</field>
+    <field name="aws.source">cloudtrail</field>
+    <description>CloudLab: CloudTrail event</description>
+  </rule>
+
+  <rule id="100190" level="3">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^ConsoleLogin$</field>
+    <field name="aws.responseElements.ConsoleLogin">^Failure$</field>
+    <description>CloudLab helper: AWS console login failure</description>
+    <group>cloud_lab_helper,</group>
+  </rule>
+
+  <rule id="100191" level="3">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^GetObject$</field>
+    <description>CloudLab helper: S3 GetObject</description>
+    <group>cloud_lab_helper,</group>
+  </rule>
+
+  <rule id="100192" level="3">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^RunInstances$</field>
+    <description>CloudLab helper: EC2 RunInstances</description>
+    <group>cloud_lab_helper,</group>
+  </rule>
+
+  <rule id="100193" level="3">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^GetSecretValue$</field>
+    <description>CloudLab helper: Secrets Manager GetSecretValue</description>
+    <group>cloud_lab_helper,</group>
+  </rule>
+
+  <!-- ===== IAM / identity ===== -->
+  <rule id="100101" level="12">
+    <if_sid>100100</if_sid>
+    <field name="aws.userIdentity.type">^Root$</field>
+    <description>CloudLab: AWS root account activity ($(aws.eventName))</description>
+    <mitre><id>T1078.004</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100102" level="10">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^ConsoleLogin$</field>
+    <field name="aws.responseElements.ConsoleLogin">^Success$</field>
+    <field name="aws.additionalEventData.MFAUsed">^No$</field>
+    <description>CloudLab: AWS console login without MFA by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1078.004</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100103" level="12" frequency="5" timeframe="120">
+    <if_matched_sid>100190</if_matched_sid>
+    <same_field>aws.sourceIPAddress</same_field>
+    <description>CloudLab: AWS console brute force from $(aws.sourceIPAddress)</description>
+    <mitre><id>T1110.001</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100104" level="10">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^ConsoleLogin$</field>
+    <field name="aws.responseElements.ConsoleLogin">^Success$</field>
+    <list field="aws.sourceIPAddress" lookup="not_address_match_key">etc/lists/trusted_ips</list>
+    <description>CloudLab: AWS console login from untrusted IP $(aws.sourceIPAddress)</description>
+    <mitre><id>T1078.004</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100105" level="10">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^CreateAccessKey$</field>
+    <description>CloudLab: IAM access key created by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1098.001</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100106" level="9">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName" type="pcre2">^(CreateUser|CreateLoginProfile|UpdateLoginProfile)$</field>
+    <description>CloudLab: IAM user / login profile created or modified ($(aws.eventName))</description>
+    <mitre><id>T1136.003</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <rule id="100107" level="12">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName" type="pcre2">^(AttachUserPolicy|AttachRolePolicy|AttachGroupPolicy|PutUserPolicy|PutRolePolicy|PutGroupPolicy|CreatePolicyVersion|SetDefaultPolicyVersion|AddUserToGroup|UpdateAssumeRolePolicy)$</field>
+    <description>CloudLab: IAM privilege escalation attempt ($(aws.eventName)) by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1098</id></mitre>
+    <group>cloud_lab,iam,</group>
+  </rule>
+
+  <!-- ===== Defense evasion ===== -->
+  <rule id="100108" level="14">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName" type="pcre2">^(StopLogging|DeleteTrail|UpdateTrail|PutEventSelectors|PutInsightSelectors)$</field>
+    <description>CloudLab: CloudTrail tampering ($(aws.eventName))</description>
+    <mitre><id>T1562.008</id></mitre>
+    <group>cloud_lab,defense_evasion,</group>
+  </rule>
+
+  <rule id="100109" level="12">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^DeleteFlowLogs$</field>
+    <description>CloudLab: VPC Flow Logs deleted</description>
+    <mitre><id>T1562.008</id></mitre>
+    <group>cloud_lab,defense_evasion,</group>
+  </rule>
+
+  <rule id="100114" level="12">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^AuthorizeSecurityGroupIngress$</field>
+    <match>0.0.0.0/0</match>
+    <description>CloudLab: security group opened to the world (0.0.0.0/0)</description>
+    <mitre><id>T1562.007</id></mitre>
+    <group>cloud_lab,network,</group>
+  </rule>
+
+  <!-- ===== Storage ===== -->
+  <rule id="100110" level="12">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName" type="pcre2">^(PutBucketPolicy|PutBucketAcl|DeletePublicAccessBlock|PutPublicAccessBlock)$</field>
+    <description>CloudLab: S3 bucket exposure change ($(aws.eventName)) on $(aws.requestParameters.bucketName)</description>
+    <mitre><id>T1530</id></mitre>
+    <group>cloud_lab,storage,</group>
+  </rule>
+
+  <rule id="100111" level="12" frequency="20" timeframe="60">
+    <if_matched_sid>100191</if_matched_sid>
+    <same_field>aws.userIdentity.arn</same_field>
+    <description>CloudLab: mass S3 object download by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1530</id></mitre>
+    <group>cloud_lab,storage,exfiltration,</group>
+  </rule>
+
+  <rule id="100115" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>100193</if_matched_sid>
+    <same_field>aws.userIdentity.arn</same_field>
+    <description>CloudLab: mass Secrets Manager retrieval by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1555.006</id></mitre>
+    <group>cloud_lab,credential_access,</group>
+  </rule>
+
+  <!-- ===== Compute / resource hijacking ===== -->
+  <rule id="100112" level="12" frequency="5" timeframe="300">
+    <if_matched_sid>100192</if_matched_sid>
+    <same_field>aws.userIdentity.arn</same_field>
+    <description>CloudLab: mass EC2 launch by $(aws.userIdentity.arn)</description>
+    <mitre><id>T1496</id></mitre>
+    <group>cloud_lab,compute,</group>
+  </rule>
+
+  <rule id="100113" level="11">
+    <if_sid>100100</if_sid>
+    <field name="aws.eventName">^RunInstances$</field>
+    <field name="aws.requestParameters.instanceType" type="pcre2">^(p\d|g\d+|inf\d|trn\d|dl\d)[a-z]*\.|\.(\d{2}xlarge|metal)$</field>
+    <description>CloudLab: unusual (GPU / very large) EC2 instance type launched: $(aws.requestParameters.instanceType)</description>
+    <mitre><id>T1496</id></mitre>
+    <group>cloud_lab,compute,</group>
+  </rule>
+
+  <!-- ===== Host / container ===== -->
+  <rule id="100116" level="12" frequency="8" timeframe="120">
+    <if_matched_group>authentication_failed</if_matched_group>
+    <same_source_ip />
+    <match>sshd</match>
+    <description>CloudLab: SSH brute force from $(srcip)</description>
+    <mitre><id>T1110.001</id></mitre>
+    <group>cloud_lab,ssh,</group>
+  </rule>
+
+  <rule id="100117" level="11">
+    <decoded_as>json</decoded_as>
+    <match>Terminal shell in container</match>
+    <description>CloudLab: Falco detected an interactive shell in a container</description>
+    <mitre><id>T1609</id></mitre>
+    <group>cloud_lab,container,falco,</group>
+  </rule>
+
+</group>

@@ -1,0 +1,13 @@
+**/.terraform/
+*.tfstate*
+*.tfvars*
+*.tfplan
+*.zip
+*.pem
+*.key
+.env
+siem/wazuh-docker/
+local/
+*.log
+__pycache__/
+soar/incidents/

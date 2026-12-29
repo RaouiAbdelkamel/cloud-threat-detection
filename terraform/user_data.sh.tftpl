@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+hostnamectl set-hostname ${hostname}
+export DEBIAN_FRONTEND=noninteractive
+# Session de TP limitée pour éviter de laisser les machines en marche.
+shutdown -h +300
+apt-get -o Acquire::Retries=4 update
+apt-get install -y curl gnupg nginx ca-certificates
+systemctl enable --now nginx
+curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --dearmor -o /usr/share/keyrings/wazuh.gpg
+echo 'deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main' >/etc/apt/sources.list.d/wazuh.list
+apt-get -o Acquire::Retries=4 update
+WAZUH_MANAGER=127.0.0.1 WAZUH_AGENT_NAME=${hostname} apt-get install -y wazuh-agent=4.14.12-1
+apt-mark hold wazuh-agent
+%{ if app ~}
+apt-get install -y python3-boto3 docker.io
+cat >>/var/ossec/etc/ossec.conf <<'XML'
+<ossec_config>
+  <wodle name="aws-s3">
+    <disabled>no</disabled><interval>2m</interval><run_on_start>yes</run_on_start>
+    <bucket type="cloudtrail"><name>${bucket}</name><regions>${region},us-east-1</regions></bucket>
+    <bucket type="vpcflow"><name>${bucket}</name><path>vpcflowlogs</path><regions>${region}</regions></bucket>
+  </wodle>
+  <localfile><log_format>json</log_format><location>/var/log/falco/events.json</location></localfile>
+</ossec_config>
+XML
+%{ endif ~}
+systemctl daemon-reload
+systemctl enable --now wazuh-agent
+%{ if app ~}
+curl -fsSL https://falco.org/repo/falcosecurity-packages.asc | gpg --dearmor -o /usr/share/keyrings/falco-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/falco-archive-keyring.gpg] https://download.falco.org/packages/deb stable main" >/etc/apt/sources.list.d/falcosecurity.list
+apt-get -o Acquire::Retries=4 update
+FALCO_FRONTEND=noninteractive FALCO_DRIVER_CHOICE=modern_ebpf apt-get install -y --no-install-recommends falco
+mkdir -p /var/log/falco /etc/falco/config.d
+cat >/etc/falco/config.d/99-wazuh.yaml <<'YAML'
+json_output: true
+file_output:
+  enabled: true
+  keep_alive: false
+  filename: /var/log/falco/events.json
+YAML
+systemctl enable falco-modern-bpf
+systemctl restart falco-modern-bpf
+%{ endif ~}
